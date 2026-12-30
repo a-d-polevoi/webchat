@@ -3,11 +3,14 @@ from aiohttp import web, WSCloseCode
 import asyncio
 import asyncssh
 import base64
+import os
 import re
 
 
 LOGIN_TIMEOUT = 10
 TIMEOUT = 120
+SSH_HOST = web.AppKey("ssh_host", str)
+SSH_PORT = web.AppKey("ssh_port", int)
 
 
 last_user_id = 0
@@ -47,7 +50,8 @@ async def websocket_handler(request):
     )
     try:
         async with asyncssh.connect(
-            "habra.chat",
+            request.app[SSH_HOST],
+            port=request.app[SSH_PORT],
             username=nick or f"Web{last_user_id}",
             password="",
             options=options
@@ -97,7 +101,13 @@ async def websocket_handler(request):
 
 
 def create_app():
+    port = os.getenv("SSH_PORT", "22")
+    if not (port.isascii() and port.isdigit() and len(port) <= 5 and 1 <= int(port) <= 65535):
+        raise ValueError("SSH_PORT must be an integer from 1 to 65535")
+
     app = web.Application()
+    app[SSH_HOST] = os.getenv("SSH_HOST", "habra.chat")
+    app[SSH_PORT] = int(port)
     app.add_routes([
         web.get("/chat", http_handler),
         web.get("/chat/", http_handler),
