@@ -5,6 +5,7 @@ import asyncssh
 import base64
 import os
 import re
+from pathlib import Path
 
 
 LOGIN_TIMEOUT = 10
@@ -17,7 +18,7 @@ last_user_id = 0
 
 
 async def http_handler(request):
-    return web.FileResponse("index.html")
+    return web.FileResponse(Path(__file__).with_name("index.html"))
 
 
 async def websocket_handler(request):
