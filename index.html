@@ -26,6 +26,7 @@
 			}
 
 			function isCanvasReadbackEnabled() {
+				if(typeof OffscreenCanvas === "undefined") return false;
 				const canvas = new OffscreenCanvas(1, 1);
 				const context = canvas.getContext("2d");
 				context.fillStyle = "#123456";
@@ -116,7 +117,7 @@
 				});
 				term.onBinary(data => {
 					if(ws) {
-						ws.send(data);
+						ws.send(Uint8Array.from(data, c => c.charCodeAt(0)));
 					}
 				});
 
