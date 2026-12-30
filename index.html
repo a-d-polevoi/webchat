@@ -65,6 +65,8 @@
 				window.onresize = () => fitAddon.fit();
 
 				let ws = null;
+				let delay = 1000;
+
 				const validNick = /^[A-Za-z0-9_.+-]{1,16}$/;
 
 				function connect() {
@@ -82,7 +84,12 @@
 					};
 					ws.binaryType = "arraybuffer";
 					let pending = "\n";
+					let stable;
 					ws.onmessage = e => {
+						// An open WebSocket alone does not mean SSH connected.
+						if(stable === undefined) {
+							stable = setTimeout(() => { delay = 1000; }, 30000);
+						}
 						const arr = new Uint8Array(e.data);
 						term.write(arr);
 
@@ -99,36 +106,40 @@
 							? "\n" + tail : "";
 					};
 					ws.onclose = event => {
+						clearTimeout(stable);
 						ws = null;
 						if(event.code === 1007) {
 							term.writeln("\r\nInvalid login. Check saved nickname and key.");
 							return;
 						}
-						setTimeout(() => connect(), 1000);
+						const reason = event.code === 1011 ? "Chat server unavailable." : "Disconnected.";
+						term.writeln("\r\n" + reason + " Retrying in " + delay / 1000 + "s...");
+						setTimeout(connect, delay);
+						delay = Math.min(delay * 2, 30000);
 					};
 				}
 
 				connect();
 
 				term.onData(text => {
-					if(ws) {
+					if(ws?.readyState === WebSocket.OPEN) {
 						ws.send(enc.encode(text.replace(/\r/g, "\r\n")));
 					}
 				});
 				term.onBinary(data => {
-					if(ws) {
+					if(ws?.readyState === WebSocket.OPEN) {
 						ws.send(Uint8Array.from(data, c => c.charCodeAt(0)));
 					}
 				});
 
 				term.onResize(({cols, rows}) => {
-					if(ws) {
+					if(ws?.readyState === WebSocket.OPEN) {
 						ws.send(`resize ${cols} ${rows}`);
 					}
 				});
 
 				setInterval(() => {
-					if(ws) {
+					if(ws?.readyState === WebSocket.OPEN) {
 						ws.send("");
 					}
 				}, 60 * 1000);
