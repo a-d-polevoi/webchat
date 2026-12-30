@@ -3,7 +3,6 @@ from aiohttp import web, WSCloseCode
 import asyncio
 import asyncssh
 import base64
-from contextlib import suppress
 import re
 
 
@@ -20,7 +19,7 @@ async def http_handler(request):
 async def websocket_handler(request):
     global last_user_id
 
-    ws = web.WebSocketResponse()
+    ws = web.WebSocketResponse(receive_timeout=TIMEOUT)
     await ws.prepare(request)
 
     try:
@@ -55,14 +54,7 @@ async def websocket_handler(request):
                         break
                     await ws.send_bytes(chunk)
 
-            abort_event = asyncio.Event()
-
-            async def abort():
-                await asyncio.sleep(TIMEOUT)
-                abort_event.set()
-
             async def ws_to_ssh():
-                abort_task = asyncio.create_task(abort())
                 async for msg in ws:
                     if msg.type == aiohttp.WSMsgType.BINARY:
                         process.stdin.write(msg.data)
@@ -74,23 +66,20 @@ async def websocket_handler(request):
                                 cols = int(cols)
                                 rows = int(rows)
                                 process.change_terminal_size(cols, rows)
-                    abort_task.cancel()
-                    abort_task = asyncio.create_task(abort())
-                abort_task.cancel()
 
             loop = asyncio.get_running_loop()
             tasks = [
                 loop.create_task(ssh_to_ws()),
                 loop.create_task(ws_to_ssh()),
-                loop.create_task(abort_event.wait())
             ]
-            done_first, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for coro in done_first:
-                coro.result()
-            for p in pending:
-                p.cancel()
-                with suppress(asyncio.CancelledError):
-                    await p
+            try:
+                done_first, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for coro in done_first:
+                    coro.result()
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
     return ws
 
