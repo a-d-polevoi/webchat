@@ -4,7 +4,7 @@ import asyncio
 import asyncssh
 import base64
 from contextlib import suppress
-import sys
+import re
 
 
 TIMEOUT = 120
@@ -23,17 +23,27 @@ async def websocket_handler(request):
     ws = web.WebSocketResponse()
     await ws.prepare(request)
 
-    info = await ws.receive_str()
-    key, nick = map(base64.b64decode, info.split(",", 1))
+    try:
+        msg = await ws.receive()
+        if msg.type != aiohttp.WSMsgType.TEXT or len(msg.data) > 16384:
+            raise ValueError
+        key, nick = msg.data.split(",", 1)
+        nick = base64.b64decode(nick, validate=True).decode("ascii")
+        if not re.fullmatch(r"[A-Za-z0-9_.+-]{0,16}", nick):
+            raise ValueError
+        key = asyncssh.import_private_key(base64.b64decode(key, validate=True))
+    except (ValueError, asyncssh.KeyImportError):
+        await ws.close(code=WSCloseCode.INVALID_TEXT, message=b"Invalid login")
+        return ws
 
     last_user_id += 1
     options = asyncssh.SSHClientConnectionOptions(
-        client_keys=[asyncssh.import_private_key(key)],
+        client_keys=[key],
         agent_path=""
     )
     async with asyncssh.connect(
         "habra.chat",
-        username=nick.decode() or f"Web{last_user_id}",
+        username=nick or f"Web{last_user_id}",
         password="",
         options=options
     ) as conn:
@@ -60,7 +70,7 @@ async def websocket_handler(request):
                         cmd, *args = msg.data.split()
                         if cmd == "resize" and len(args) == 2:
                             cols, rows = args
-                            if 0 < len(cols) < 10 and 0 < len(rows) < 10 and cols.isdigit() and rows.isdigit():
+                            if all(0 < len(v) < 10 and v.isascii() and v.isdigit() for v in args):
                                 cols = int(cols)
                                 rows = int(rows)
                                 process.change_terminal_size(cols, rows)
